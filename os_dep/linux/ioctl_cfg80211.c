@@ -6420,7 +6420,11 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy
 	, enum nl80211_channel_type channel_type
 #endif
 	, unsigned int duration
-	, u64 *cookie
+	, u64
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(7, 3, 0))
+		*
+#endif
+		__cookie
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 2, 0))
 	, const u8* rx_addr
 #endif
@@ -6435,6 +6439,13 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy
 	struct wifidirect_info *pwdinfo;
 	struct cfg80211_wifidirect_info *pcfg80211_wdinfo;
 	u8 is_p2p_find = _FALSE;
+	u64* cookie = NULL;
+
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(7, 3, 0))
+	cookie = __cookie;
+#else
+	cookie = &__cookie;
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
 	#if defined(RTW_DEDICATED_P2P_DEVICE)
@@ -7018,7 +7029,11 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 #else
 	struct cfg80211_mgmt_tx_params *params,
 #endif
-	u64 *cookie)
+	u64
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(7, 3, 0))
+	*
+#endif
+	__cookie)
 {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE)
 	struct ieee80211_channel *chan = params->chan;
@@ -7054,6 +7069,13 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	struct dvobj_priv *dvobj;
 	struct rtw_wdev_priv *pwdev_priv;
 	struct rf_ctl_t *rfctl;
+	u64* cookie = NULL;
+
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(7, 3, 0))
+	cookie = __cookie;
+#else
+	cookie = &__cookie;
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
 	#if defined(RTW_DEDICATED_P2P_DEVICE)
