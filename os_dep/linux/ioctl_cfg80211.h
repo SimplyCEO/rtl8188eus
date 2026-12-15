@@ -152,8 +152,9 @@ struct rtw_wdev_priv {
 	struct cfg80211_connect_params *connect_req;
 	_lock connect_req_lock;
 
-	struct net_device *pmon_ndev;/* for monitor interface */
-	char ifname_mon[IFNAMSIZ + 1]; /* interface name for monitor interface */
+#define RTW_MAX_MON_NDEV 2
+	struct net_device *pmon_ndev[RTW_MAX_MON_NDEV];/* for monitor interface */
+	char ifname_mon[RTW_MAX_MON_NDEV][IFNAMSIZ + 1]; /* interface name for monitor interface */
 
 	u8 p2p_enabled;
 	systime probe_resp_ie_update_time;

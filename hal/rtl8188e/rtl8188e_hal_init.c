@@ -3536,6 +3536,7 @@ static void hw_var_set_opmode(PADAPTER Adapter, u8 variable, u8 *val)
 		/* set net_type */
 		Set_MSR(Adapter, _HW_STATE_NOLINK_);
 
+		rtw_hal_set_hwreg(Adapter, HW_VAR_MAC_ADDR, adapter_mac_addr(Adapter));
 		hw_var_set_monitor(Adapter, variable, val);
 		return;
 	}
