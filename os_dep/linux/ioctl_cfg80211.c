@@ -4345,8 +4345,21 @@ void rtw_cfg80211_indicate_sta_disassoc(_adapter *padapter, const u8 *da, unsign
 static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 {
 	int ret = 0;
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 
 	RTW_INFO("%s\n", __func__);
+
+	if (padapter->bup == _FALSE || !rtw_is_hw_init_completed(padapter)) {
+		ret = netdev_open(padapter->pnetdev);
+		if (ret)
+			return ret;
+	}
+
+	if (!check_fwstate(&padapter->mlmepriv, WIFI_MONITOR_STATE)
+	    && !check_fwstate(&padapter->mlmepriv, WIFI_AP_STATE)) {
+		if (rtw_set_802_11_infrastructure_mode(padapter, Ndis802_11Monitor) == _TRUE)
+			rtw_setopmode_cmd(padapter, Ndis802_11Monitor, RTW_CMDF_WAIT_ACK);
+	}
 
 	return ret;
 }
@@ -4380,6 +4393,12 @@ static int rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_de
 
 	if (!skb)
 		goto fail;
+
+	if (check_fwstate(&padapter->mlmepriv, WIFI_MONITOR_STATE) == _TRUE) {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
+		return rtw_monitor_xmit_entry(skb, ndev);
+#endif
+	}
 
 	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
 
@@ -4548,6 +4567,7 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name,
 		struct net_device **ndev)
 {
 	int ret = 0;
+	int slot = -1, i;
 	struct net_device *mon_ndev = NULL;
 	struct wireless_dev *mon_wdev = NULL;
 	struct rtw_netdev_priv_indicator *pnpi;
@@ -4559,9 +4579,15 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name,
 		goto out;
 	}
 
-	if (pwdev_priv->pmon_ndev) {
-		RTW_INFO(FUNC_ADPT_FMT" monitor interface exist: "NDEV_FMT"\n",
-			FUNC_ADPT_ARG(padapter), NDEV_ARG(pwdev_priv->pmon_ndev));
+	for (i = 0; i < RTW_MAX_MON_NDEV; i++) {
+		if (!pwdev_priv->pmon_ndev[i]) {
+			slot = i;
+			break;
+		}
+	}
+	if (slot < 0) {
+		RTW_INFO(FUNC_ADPT_FMT" monitor interface slots full\n",
+			FUNC_ADPT_ARG(padapter));
 		ret = -EBUSY;
 		goto out;
 	}
@@ -4616,13 +4642,22 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name,
 	mon_wdev->netdev = mon_ndev;
 	mon_wdev->iftype = NL80211_IFTYPE_MONITOR;
 	mon_ndev->ieee80211_ptr = mon_wdev;
+	rtw_netdev_addr_set(mon_ndev, adapter_mac_addr(padapter));
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+	/* nl80211 holds wiphy->mtx here; plain register_netdevice() would
+	 * make cfg80211's NETDEV_REGISTER notifier re-take it and deadlock */
+	ret = cfg80211_register_netdevice(mon_ndev);
+#else
 	ret = register_netdevice(mon_ndev);
+#endif
 	if (ret)
 		goto out;
 
-	*ndev = pwdev_priv->pmon_ndev = mon_ndev;
-	_rtw_memcpy(pwdev_priv->ifname_mon, name, IFNAMSIZ + 1);
+	*ndev = mon_ndev;
+	WRITE_ONCE(pwdev_priv->pmon_ndev[slot], mon_ndev);
+	strncpy(pwdev_priv->ifname_mon[slot], name, IFNAMSIZ);
+	pwdev_priv->ifname_mon[slot][IFNAMSIZ] = '\0';
 
 out:
 	if (ret && mon_wdev) {
@@ -4761,13 +4796,26 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 	rtw_set_rtnl_lock_holder(dvobj, current);
 
 	if (ndev) {
+		int mon_slot = -1, i;
+
 		adapter = (_adapter *)rtw_netdev_priv(ndev);
 		pwdev_priv = adapter_wdev_data(adapter);
 
-		if (ndev == pwdev_priv->pmon_ndev) {
+		for (i = 0; i < RTW_MAX_MON_NDEV; i++) {
+			if (ndev == pwdev_priv->pmon_ndev[i]) {
+				mon_slot = i;
+				break;
+			}
+		}
+
+		if (mon_slot >= 0) {
+			WRITE_ONCE(pwdev_priv->pmon_ndev[mon_slot], NULL);
+			pwdev_priv->ifname_mon[mon_slot][0] = '\0';
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+			cfg80211_unregister_netdevice(ndev);
+#else
 			unregister_netdevice(ndev);
-			pwdev_priv->pmon_ndev = NULL;
-			pwdev_priv->ifname_mon[0] = '\0';
+#endif
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
 		} else {
 			RTW_INFO(FUNC_NDEV_FMT" unregister ndev\n", FUNC_NDEV_ARG(ndev));
@@ -5773,7 +5821,7 @@ static int	cfg80211_rtw_set_channel(struct wiphy *wiphy
 }
 
 static int cfg80211_rtw_set_monitor_channel(struct wiphy *wiphy
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)) || defined(RTW_SET_MONITOR_CHANNEL_HAS_NDEV)
 	, struct net_device *dev
 #endif
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
@@ -9267,6 +9315,9 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))
 	#ifdef CONFIG_WIFI_MONITOR
 	wiphy->software_iftypes |= BIT(NL80211_IFTYPE_MONITOR);
+	#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
+	wiphy->features |= NL80211_FEATURE_ACTIVE_MONITOR;
+	#endif
 	#endif
 #endif
 
@@ -9752,8 +9803,8 @@ int rtw_wdev_alloc(_adapter *padapter, struct wiphy *wiphy)
 	/* init pwdev_priv */
 	pwdev_priv = adapter_wdev_data(padapter);
 	pwdev_priv->rtw_wdev = wdev;
-	pwdev_priv->pmon_ndev = NULL;
-	pwdev_priv->ifname_mon[0] = '\0';
+	_rtw_memset(pwdev_priv->pmon_ndev, 0, sizeof(pwdev_priv->pmon_ndev));
+	_rtw_memset(pwdev_priv->ifname_mon, 0, sizeof(pwdev_priv->ifname_mon));
 	pwdev_priv->padapter = padapter;
 	pwdev_priv->scan_request = NULL;
 	_rtw_spinlock_init(&pwdev_priv->scan_req_lock);
@@ -9838,9 +9889,19 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 	}
 	#endif
 
-	if (pwdev_priv->pmon_ndev) {
-		RTW_INFO("%s, unregister monitor interface\n", __func__);
-		unregister_netdev(pwdev_priv->pmon_ndev);
+	{
+		int i;
+
+		for (i = 0; i < RTW_MAX_MON_NDEV; i++) {
+			struct net_device *mon_ndev = pwdev_priv->pmon_ndev[i];
+
+			if (mon_ndev) {
+				WRITE_ONCE(pwdev_priv->pmon_ndev[i], NULL);
+				pwdev_priv->ifname_mon[i][0] = '\0';
+				RTW_INFO("%s, unregister monitor interface\n", __func__);
+				unregister_netdev(mon_ndev);
+			}
+		}
 	}
 }
 
