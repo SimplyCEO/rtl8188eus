@@ -222,6 +222,16 @@ typedef void *timer_hdl_context;
 
 typedef unsigned long systime;
 
+/* Since 5.15 dev_addr is const and shadowed; writes must go through the API */
+static inline void rtw_netdev_addr_set(struct net_device *ndev, const u8 *addr)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+	eth_hw_addr_set(ndev, addr);
+#else
+	memcpy((void *)ndev->dev_addr, addr, ETH_ALEN);
+#endif
+}
+
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 22))
 /* Porting from linux kernel, for compatible with old kernel. */
 static inline unsigned char *skb_tail_pointer(const struct sk_buff *skb)

@@ -798,6 +798,15 @@ EXTRA_CFLAGS += -DCONFIG_USB_AUTOSUSPEND
 endif
 endif
 
+# Some stable kernels (e.g. Debian 6.12.y) backport the 6.13 set_monitor_channel()
+# signature, so probe the header instead of relying on LINUX_VERSION_CODE.
+RTW_CFG80211_H := $(firstword $(wildcard $(srctree)/include/net/cfg80211.h $(KSRC)/include/net/cfg80211.h))
+ifneq ($(RTW_CFG80211_H),)
+ifneq ($(shell grep -A1 '(\*set_monitor_channel)' $(RTW_CFG80211_H) | grep -c net_device),0)
+EXTRA_CFLAGS += -DRTW_SET_MONITOR_CHANNEL_HAS_NDEV
+endif
+endif
+
 ifeq ($(CONFIG_MP_INCLUDED), y)
 #MODULE_NAME := $(MODULE_NAME)_mp
 EXTRA_CFLAGS += -DCONFIG_MP_INCLUDED
