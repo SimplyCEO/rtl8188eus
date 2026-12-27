@@ -659,7 +659,31 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	skb->pkt_type = PACKET_OTHERHOST;
 	skb->protocol = htons(0x0019); /* ETH_P_80211_RAW */
 
-	rtw_netif_rx(padapter->pnetdev, skb);
+#ifdef CONFIG_IOCTL_CFG80211
+	{
+		struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+		int i;
+
+		rcu_read_lock();
+		for (i = 0; i < RTW_MAX_MON_NDEV; i++) {
+			struct net_device *mon_ndev = READ_ONCE(pwdev_priv->pmon_ndev[i]);
+
+			if (mon_ndev && netif_running(mon_ndev)) {
+				_pkt *clone = skb_clone(skb, GFP_ATOMIC);
+				if (clone) {
+					rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, clone->truesize);
+					rtw_netif_rx(mon_ndev, clone);
+				}
+			}
+		}
+		rcu_read_unlock();
+	}
+#endif
+
+	if (netif_running(padapter->pnetdev))
+		rtw_netif_rx(padapter->pnetdev, skb);
+	else
+		rtw_skb_free(skb);
 
 	/* pointers to NULL before rtw_free_recvframe() */
 	precv_frame->u.hdr.pkt = NULL;
