@@ -1214,7 +1214,7 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 		if (pwdev->sme_state == CFG80211_SME_CONNECTING) {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_connect_result\n", FUNC_ADPT_ARG(padapter));
 			rtw_cfg80211_connect_result(pwdev, NULL, NULL, 0, NULL, 0,
-				reason, GFP_ATOMIC);
+				(reason ? reason : WLAN_STATUS_UNSPECIFIED_FAILURE), GFP_ATOMIC);
 		} else if (pwdev->sme_state == CFG80211_SME_CONNECTED) {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected\n", FUNC_ADPT_ARG(padapter));
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
@@ -1225,7 +1225,7 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 		if (pwdev_priv->connect_req) {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_connect_result\n", FUNC_ADPT_ARG(padapter));
 			rtw_cfg80211_connect_result(pwdev, NULL, NULL, 0, NULL, 0,
-				reason, GFP_ATOMIC);
+				(reason ? reason : WLAN_STATUS_UNSPECIFIED_FAILURE), GFP_ATOMIC);
 		} else {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected\n", FUNC_ADPT_ARG(padapter));
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
@@ -4018,54 +4018,11 @@ static int cfg80211_rtw_set_txpower(
 #endif
 	)
 {
-
-_adapter *padapter = wiphy_to_adapter(wiphy);
-HAL_DATA_TYPE   *pHalData = GET_HAL_DATA(padapter);
-int value;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)) || defined(COMPAT_KERNEL_RELEASE)
-	value = mbm/100;
-#else
-	value = dbm;
-#endif
-
-if(value < 0)
-	value = 0;
-if(value > 40)
-	value = 40;
-
-if(type == NL80211_TX_POWER_FIXED) {
-	pHalData->CurrentTxPwrIdx = value;
-	rtw_hal_set_tx_power_level(padapter, pHalData->current_channel);
-} else
+	/*
+	 * HAL computes TX power indices from EEPROM/efuse tables and does not
+	 * support calibrated dBm overrides via nl80211.
+	 */
 	return -EOPNOTSUPP;
-#if 0
-	struct iwm_priv *iwm = wiphy_to_iwm(wiphy);
-	int ret;
-
-	switch (type) {
-	case NL80211_TX_POWER_AUTOMATIC:
-		return 0;
-	case NL80211_TX_POWER_FIXED:
-		if (mbm < 0 || (mbm % 100))
-			return -EOPNOTSUPP;
-
-		if (!test_bit(IWM_STATUS_READY, &iwm->status))
-			return 0;
-
-		ret = iwm_umac_set_config_fix(iwm, UMAC_PARAM_TBL_CFG_FIX,
-					      CFG_TX_PWR_LIMIT_USR,
-					      MBM_TO_DBM(mbm) * 2);
-		if (ret < 0)
-			return ret;
-
-		return iwm_tx_power_trigger(iwm);
-	default:
-		IWM_ERR(iwm, "Unsupported power type: %d\n", type);
-		return -EOPNOTSUPP;
-	}
-#endif
-	RTW_INFO("%s\n", __func__);
-	return 0;
 }
 
 static int cfg80211_rtw_get_txpower(
@@ -4082,15 +4039,11 @@ static int cfg80211_rtw_get_txpower(
 	, int *dbm
 )
 {
-	_adapter *padapter = wiphy_to_adapter(wiphy);
-	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
-
-	RTW_INFO("%s\n", __func__);
-
-	// *dbm = (12);
-	*dbm = pHalData->CurrentTxPwrIdx;
-
-	return 0;
+	/*
+	 * Reporting a hardcoded/cached dummy value misleads userspace (iw/NM);
+	 * return -EOPNOTSUPP until calibrated hardware dBm readback exists.
+	 */
+	return -EOPNOTSUPP;
 }
 
 inline bool rtw_cfg80211_pwr_mgmt(_adapter *adapter)
